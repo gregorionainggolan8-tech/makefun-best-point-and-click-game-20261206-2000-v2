@@ -1,412 +1,456 @@
-// The game's rules and state, with no drawing and no browser in it: three scenes, the
-// hotspots in each, the dialogue lines, the inventory and the puzzle chain that finishes
-// Grandfather's music box. A click is resolved here; the renderer only paints the result.
+// The game's rules and state, with no drawing and no browser in it: three rooms, the
+// spots in each, the dialogue lines, the pocket and the puzzle chain that finishes
+// Grandfather's music box. A tap is resolved here; the painter only shows the result.
 //
 // The story: Nora, apprentice clockmaker of Bellwick, must finish her late grandfather's
-// music box before the Winter Festival. The box needs a brass gear and a winding key, and
-// its song — the sheet music — before it will play again. Pip, a magpie who collects shiny
-// things, has the key.
+// music box before the Winter Festival. The box needs a brass cog and a winding key, and
+// its song — the sheet music — before it will play again. Pip, a magpie who collects
+// shiny things, has the key.
 
-export const ITEM_GEAR = 'gear';
-export const ITEM_BUTTON = 'button';
-export const ITEM_KEY = 'key';
-export const ITEM_MUSIC = 'music';
-export const ITEM_LANTERN = 'lantern';
+export const COG = 'cog';
+export const PEARL = 'pearl';
+export const WINDER = 'winder';
+export const SCORE = 'score';
+export const LAMP = 'lamp';
 
-export const ITEMS = {
-  [ITEM_GEAR]: { name: 'Brass gear', blurb: 'A small brass gear, still warm from the drawer.' },
-  [ITEM_BUTTON]: { name: 'Shiny button', blurb: 'A mother-of-pearl button. It catches every light in the room.' },
-  [ITEM_KEY]: { name: 'Winding key', blurb: 'A brass winding key, sized for the music box.' },
-  [ITEM_MUSIC]: { name: 'Sheet music', blurb: '"The Winter Melody", in Grandfather\'s own hand.' },
-  [ITEM_LANTERN]: { name: 'Paper lantern', blurb: 'A festival lantern, warm and waiting to be lit.' },
+export const CATALOG = {
+  [COG]: { label: 'Brass gear', note: 'A small brass gear, still warm from the drawer.' },
+  [PEARL]: { label: 'Shiny button', note: 'A mother-of-pearl button. It catches every light in the room.' },
+  [WINDER]: { label: 'Winding key', note: 'A brass winding key, sized for the music box.' },
+  [SCORE]: { label: 'Sheet music', note: '"The Winter Melody", in Grandfather\'s own hand.' },
+  [LAMP]: { label: 'Paper lantern', note: 'A festival lantern, warm and waiting to be lit.' },
 };
 
-export const SCENE_WORKSHOP = 'workshop';
-export const SCENE_GARDEN = 'garden';
-export const SCENE_ATTIC = 'attic';
+export const WORKSHOP = 'workshop';
+export const GARDEN = 'garden';
+export const ATTIC = 'attic';
+
+const OPENING_GOAL = 'Finish Grandfather\'s music box before the Winter Festival.';
+const WALK_SPEED = 260;
+const WALK_MIN = 40;
+const WALK_MAX = 1240;
 
 /**
- * A hotspot: a rectangle in the 1280x720 field, a label, and what happens when Nora
- * reaches it. `use` runs when the player clicks it with an inventory item selected.
- * `go` moves Nora to another scene instead of acting in this one.
+ * A spot: a rectangle in the 1280x720 field (as [x, y, w, h]), a label, the x Nora
+ * walks to before acting, and — for doors and stairs — the room it leads to and the x
+ * she appears at there. `to` is absent for spots that act where they stand.
  */
-export function createGame() {
-  const state = {
-    scene: SCENE_WORKSHOP,
-    noraX: 640,
-    noraTarget: null,
-    noraFacing: 1,
-    walking: false,
-    inventory: [],
-    selected: null,
-    flags: {
-      drawerOpen: false,
-      gearTaken: false,
-      musicTaken: false,
-      buttonTaken: false,
-      pipMet: false,
-      keyTaken: false,
-      gearInstalled: false,
-      keyUsed: false,
-      songReady: false,
-      lanternTaken: false,
-      won: false,
-    },
-    dialogue: [],
-    dialogueIndex: 0,
-    objective: 'Finish Grandfather\'s music box before the Winter Festival.',
-    clicks: 0,
-    startedAt: 0,
-    finishedAt: 0,
-    pendingAction: null,
-    hoverLabel: '',
-  };
+const SPOT_TABLE = {
+  [WORKSHOP]: [
+    { id: 'musicbox', label: 'Music box', rect: [880, 300, 170, 150], walk: 900 },
+    { id: 'drawer', label: 'Workbench drawer', rect: [120, 380, 220, 110], walk: 230 },
+    { id: 'coat', label: 'Grandfather\'s coat', rect: [60, 180, 90, 200], walk: 130 },
+    { id: 'clocks', label: 'Wall of clocks', rect: [420, 90, 280, 150], walk: 560 },
+    { id: 'pip', label: 'Pip the magpie', rect: [1080, 150, 130, 160], walk: 1060 },
+    { id: 'window', label: 'Window', rect: [700, 100, 130, 170], walk: 760 },
+    { id: 'stairs', label: 'Stairs to the attic', rect: [1180, 330, 90, 230], walk: 1180, to: ATTIC, atX: 300 },
+    { id: 'garden', label: 'Garden door', rect: [330, 300, 90, 260], walk: 375, to: GARDEN, atX: 180 },
+  ],
+  [GARDEN]: [
+    { id: 'nest', label: 'Magpie\'s nest', rect: [950, 60, 190, 140], walk: 1000 },
+    { id: 'fountain', label: 'Fountain', rect: [480, 380, 200, 130], walk: 580 },
+    { id: 'shed', label: 'Potting shed', rect: [90, 260, 150, 200], walk: 170 },
+    { id: 'gate', label: 'Back to the workshop', rect: [1180, 380, 90, 180], walk: 1180, to: WORKSHOP, atX: 1060 },
+  ],
+  [ATTIC]: [
+    { id: 'atticbox', label: 'Music box', rect: [560, 300, 170, 150], walk: 620 },
+    { id: 'atticwindow', label: 'Attic window', rect: [880, 80, 220, 220], walk: 950 },
+    { id: 'lantern', label: 'Paper lantern', rect: [1120, 300, 90, 110], walk: 1130 },
+    { id: 'stairsdown', label: 'Stairs down', rect: [90, 330, 90, 230], walk: 130, to: WORKSHOP, atX: 1150 },
+  ],
+};
 
-  function say(speaker, line) {
-    state.dialogue.push({ speaker, line });
-  }
+// ---- what each spot says or does when Nora reaches it ----
 
-  function sayMany(speaker, lines) {
-    for (const line of lines) say(speaker, line);
-  }
-
-  function has(item) {
-    return state.inventory.includes(item);
-  }
-
-  function give(item) {
-    if (!has(item)) state.inventory.push(item);
-  }
-
-  function take(item) {
-    const at = state.inventory.indexOf(item);
-    if (at !== -1) state.inventory.splice(at, 1);
-    if (state.selected === item) state.selected = null;
-  }
-
-  function dialogueOpen() {
-    return state.dialogueIndex < state.dialogue.length;
-  }
-
-  function currentLine() {
-    return dialogueOpen() ? state.dialogue[state.dialogueIndex] : null;
-  }
-
-  function advanceDialogue() {
-    if (dialogueOpen()) state.dialogueIndex += 1;
-    if (!dialogueOpen()) {
-      state.dialogue = [];
-      state.dialogueIndex = 0;
-    }
-  }
-
-  function setObjective(text) {
-    state.objective = text;
-  }
-
-  // ---- hotspot actions: what each click means ----
-
-  function actMusicBox() {
-    const f = state.flags;
-    if (!f.gearInstalled) {
-      sayMany('Nora', [
-        'Grandfather\'s music box. Silent for a year now.',
-        'A brass gear is missing from its works — and there is no winding key.',
-      ]);
-      setObjective('Find a brass gear for the music box.');
-    } else if (!f.keyUsed) {
-      say('Nora', 'The gear is in. Now it needs its winding key before it will turn.');
-      setObjective('Find the winding key for the music box.');
-    } else if (!f.songReady) {
-      say('Nora', 'It is wound, but the melody is gone. It needs its song — the sheet music.');
-      setObjective('Find the sheet music for the melody.');
-    } else {
-      say('Nora', 'The box is ready. Upstairs, by the attic window — that is where Grandfather always played it.');
-      setObjective('Take the music box up to the attic and play it.');
-    }
-  }
-
-  function actDrawer() {
-    const f = state.flags;
-    if (!f.drawerOpen) {
-      f.drawerOpen = true;
-      say('Nora', 'Grandfather\'s workbench drawer. Tools, springs… and yes — a brass gear, and the sheet music underneath it.');
-      return;
-    }
-    if (!f.gearTaken) {
-      f.gearTaken = true;
-      give(ITEM_GEAR);
-      say('Nora', 'A brass gear. It fits the music box exactly — I can feel it.');
-      setObjective('Put the brass gear into the music box.');
-      return;
-    }
-    if (!f.musicTaken) {
-      f.musicTaken = true;
-      give(ITEM_MUSIC);
-      say('Nora', '"The Winter Melody", in Grandfather\'s own hand. I thought this was lost.');
-      setObjective('The music box still needs its winding key.');
-      return;
-    }
-    say('Nora', 'Only dust and old springs left in the drawer now.');
-  }
-
-  function actCoat() {
-    if (!state.flags.buttonTaken) {
-      state.flags.buttonTaken = true;
-      give(ITEM_BUTTON);
-      say('Nora', 'A mother-of-pearl button from Grandfather\'s old coat. Shiny. Pip will love this.');
-      setObjective('Pip the magpie loves shiny things. Perhaps a trade?');
-    } else {
-      say('Nora', 'Grandfather\'s coat. It still smells faintly of oil and winter apples.');
-    }
-  }
-
-  function actClocks() {
-    sayMany('Nora', [
-      'A wall of clocks — cuckoos, regulators, one that chimes the hour in three voices.',
-      'Grandfather built or mended every one. "A clock is a promise," he used to say.',
+function visitMusicBox(w) {
+  const p = w.progress;
+  if (!p.fitted) {
+    w.talkAll('Nora', [
+      'Grandfather\'s music box. Silent for a year now.',
+      'A brass gear is missing from its works — and there is no winding key.',
     ]);
+    w.setGoal('Find a brass gear for the music box.');
+  } else if (!p.wound) {
+    w.talk('Nora', 'The gear is in. Now it needs its winding key before it will turn.');
+    w.setGoal('Find the winding key for the music box.');
+  } else if (!p.ready) {
+    w.talk('Nora', 'It is wound, but the melody is gone. It needs its song — the sheet music.');
+    w.setGoal('Find the sheet music for the melody.');
+  } else {
+    w.talk('Nora', 'The box is ready. Upstairs, by the attic window — that is where Grandfather always played it.');
+    w.setGoal('Take the music box up to the attic and play it.');
   }
+}
 
-  function actPip() {
-    const f = state.flags;
-    if (!f.pipMet) {
-      f.pipMet = true;
-      sayMany('Pip', [
-        'Shiny! Shiny! Pretty little clockmaker, what have you got for Pip?',
-        'I have a key. A small brass key. But Pip does not trade for nothing!',
-      ]);
-      setObjective('Pip has the winding key. He wants something shiny.');
-    } else if (!f.keyTaken) {
-      say('Pip', 'Something shiny, and the key is yours! Pip keeps his promises. Mostly.');
-    } else {
-      say('Pip', 'The key is yours now! Play the song, little clockmaker — Pip will listen from the roof!');
-    }
+function visitDrawer(w) {
+  const p = w.progress;
+  if (!p.drawer) {
+    p.drawer = true;
+    w.talk('Nora', 'Grandfather\'s workbench drawer. Tools, springs… and yes — a brass gear, and the sheet music underneath it.');
+    return;
   }
-
-  function actWindow() {
-    say('Nora', 'Dusk over Bellwick. The festival lanterns are going up in the square — I should hurry.');
+  if (!p.cog) {
+    p.cog = true;
+    w.giveItem(COG);
+    w.talk('Nora', 'A brass gear. It fits the music box exactly — I can feel it.');
+    w.setGoal('Put the brass gear into the music box.');
+    return;
   }
-
-  function actStairs() {
-    state.scene = SCENE_ATTIC;
-    state.noraX = 300;
-    state.noraTarget = null;
-    state.walking = false;
-    if (!state.flags.songReady) {
-      say('Nora', 'The attic. Grandfather always played the music box here, by the window, so the whole town could hear it.');
-    }
+  if (!p.score) {
+    p.score = true;
+    w.giveItem(SCORE);
+    w.talk('Nora', '"The Winter Melody", in Grandfather\'s own hand. I thought this was lost.');
+    w.setGoal('The music box still needs its winding key.');
+    return;
   }
+  w.talk('Nora', 'Only dust and old springs left in the drawer now.');
+}
 
-  function actNest() {
-    if (!state.flags.keyTaken) {
-      say('Nora', 'Pip\'s nest, high in the old apple tree. Something brass glints among the twigs… that must be the key.');
-      setObjective('The winding key is in Pip\'s nest. He only trades for something shiny.');
-    } else {
-      say('Nora', 'Twigs, a blue ribbon, and one very proud magpie\'s collection.');
-    }
+function visitCoat(w) {
+  if (!w.progress.pearl) {
+    w.progress.pearl = true;
+    w.giveItem(PEARL);
+    w.talk('Nora', 'A mother-of-pearl button from Grandfather\'s old coat. Shiny. Pip will love this.');
+    w.setGoal('Pip the magpie loves shiny things. Perhaps a trade?');
+  } else {
+    w.talk('Nora', 'Grandfather\'s coat. It still smells faintly of oil and winter apples.');
   }
+}
 
-  function actFountain() {
-    say('Nora', 'The garden fountain. Grandfather once lost a whole set of clock hands in there. He never did find them.');
-  }
+function visitClocks(w) {
+  w.talkAll('Nora', [
+    'A wall of clocks — cuckoos, regulators, one that chimes the hour in three voices.',
+    'Grandfather built or mended every one. "A clock is a promise," he used to say.',
+  ]);
+}
 
-  function actShed() {
-    say('Nora', 'The potting shed. Rakes, seed packets, and a bicycle with no wheels. Nothing I need.');
-  }
-
-  function actAtticBox() {
-    const f = state.flags;
-    if (!f.songReady) {
-      say('Nora', 'Not yet. The box must be whole first — gear, key, and its song.');
-      return;
-    }
-    f.won = true;
-    state.finishedAt = Date.now();
-    sayMany('Nora', [
-      'There it is… "The Winter Melody".',
-      'Grandfather, can you hear it? The whole town can.',
+function visitPip(w) {
+  const p = w.progress;
+  if (!p.metPip) {
+    p.metPip = true;
+    w.talkAll('Pip', [
+      'Shiny! Shiny! Pretty little clockmaker, what have you got for Pip?',
+      'I have a key. A small brass key. But Pip does not trade for nothing!',
     ]);
-    setObjective('The melody returns to Bellwick.');
+    w.setGoal('Pip has the winding key. He wants something shiny.');
+  } else if (!p.winder) {
+    w.talk('Pip', 'Something shiny, and the key is yours! Pip keeps his promises. Mostly.');
+  } else {
+    w.talk('Pip', 'The key is yours now! Play the song, little clockmaker — Pip will listen from the roof!');
   }
+}
 
-  function actAtticWindow() {
-    say('Nora', 'Below, the festival lanterns are lit. Soon they will hear the music box — if I can finish it.');
+function visitWindow(w) {
+  w.talk('Nora', 'Dusk over Bellwick. The festival lanterns are going up in the square — I should hurry.');
+}
+
+function visitNest(w) {
+  if (!w.progress.winder) {
+    w.talk('Nora', 'Pip\'s nest, high in the old apple tree. Something brass glints among the twigs… that must be the key.');
+    w.setGoal('The winding key is in Pip\'s nest. He only trades for something shiny.');
+  } else {
+    w.talk('Nora', 'Twigs, a blue ribbon, and one very proud magpie\'s collection.');
   }
+}
 
-  function actLantern() {
-    if (!state.flags.lanternTaken) {
-      state.flags.lanternTaken = true;
-      give(ITEM_LANTERN);
-      say('Nora', 'A paper lantern Grandfather left on the sill. For the festival — for tonight, when the music plays.');
-    } else {
-      say('Nora', 'The windowsill is empty now, but the town below glows with lanterns.');
-    }
+function visitFountain(w) {
+  w.talk('Nora', 'The garden fountain. Grandfather once lost a whole set of clock hands in there. He never did find them.');
+}
+
+function visitShed(w) {
+  w.talk('Nora', 'The potting shed. Rakes, seed packets, and a bicycle with no wheels. Nothing I need.');
+}
+
+function visitAtticBox(w) {
+  const p = w.progress;
+  if (!p.ready) {
+    w.talk('Nora', 'Not yet. The box must be whole first — gear, key, and its song.');
+    return;
   }
+  p.done = true;
+  w.endedAt = Date.now();
+  w.talkAll('Nora', [
+    'There it is… "The Winter Melody".',
+    'Grandfather, can you hear it? The whole town can.',
+  ]);
+  w.setGoal('The melody returns to Bellwick.');
+}
 
-  // ---- using an inventory item on a hotspot ----
+function visitAtticWindow(w) {
+  w.talk('Nora', 'Below, the festival lanterns are lit. Soon they will hear the music box — if I can finish it.');
+}
 
-  function useItemOn(item, hotspotId) {
-    const f = state.flags;
-    if (hotspotId === 'musicbox' && item === ITEM_GEAR && !f.gearInstalled) {
-      f.gearInstalled = true;
-      take(ITEM_GEAR);
-      sayMany('Nora', [
+function visitLantern(w) {
+  if (!w.progress.lamp) {
+    w.progress.lamp = true;
+    w.giveItem(LAMP);
+    w.talk('Nora', 'A paper lantern Grandfather left on the sill. For the festival — for tonight, when the music plays.');
+  } else {
+    w.talk('Nora', 'The windowsill is empty now, but the town below glows with lanterns.');
+  }
+}
+
+const VISITS = {
+  musicbox: visitMusicBox,
+  drawer: visitDrawer,
+  coat: visitCoat,
+  clocks: visitClocks,
+  pip: visitPip,
+  window: visitWindow,
+  nest: visitNest,
+  fountain: visitFountain,
+  shed: visitShed,
+  atticbox: visitAtticBox,
+  atticwindow: visitAtticWindow,
+  lantern: visitLantern,
+};
+
+// ---- using a pocket item on a spot: one rule per working combination ----
+
+const USE_RULES = [
+  {
+    item: COG,
+    spots: ['musicbox'],
+    ready: (p) => !p.fitted,
+    run(w) {
+      w.progress.fitted = true;
+      w.dropItem(COG);
+      w.talkAll('Nora', [
         'The gear slides home with a soft click. The works turn freely again.',
         'Now the box needs its winding key.',
       ]);
-      setObjective('Find the winding key for the music box.');
-      return true;
-    }
-    if (hotspotId === 'musicbox' && item === ITEM_KEY && f.gearInstalled && !f.keyUsed) {
-      f.keyUsed = true;
-      sayMany('Nora', [
+      w.setGoal('Find the winding key for the music box.');
+    },
+  },
+  {
+    item: WINDER,
+    spots: ['musicbox'],
+    ready: (p) => p.fitted && !p.wound,
+    run(w) {
+      w.progress.wound = true;
+      w.talkAll('Nora', [
         'The key turns… the spring catches… the lid lifts on its own! I slip the key back into my pocket.',
         'But no melody comes. The box has forgotten its song.',
       ]);
-      setObjective('The music box needs its sheet music.');
-      return true;
-    }
-    if (hotspotId === 'musicbox' && item === ITEM_MUSIC && f.keyUsed && !f.songReady) {
-      f.songReady = true;
-      take(ITEM_MUSIC);
-      sayMany('Nora', [
+      w.setGoal('The music box needs its sheet music.');
+    },
+  },
+  {
+    item: SCORE,
+    spots: ['musicbox'],
+    ready: (p) => p.wound && !p.ready,
+    run(w) {
+      w.progress.ready = true;
+      w.dropItem(SCORE);
+      w.talkAll('Nora', [
         'I set "The Winter Melody" on the stand. The pins find the notes one by one.',
         'It is ready. Upstairs — by the attic window, where Grandfather always played it.',
       ]);
-      setObjective('Take the music box up to the attic and play it.');
-      return true;
-    }
-    if ((hotspotId === 'pip' || hotspotId === 'nest') && item === ITEM_BUTTON && !f.keyTaken) {
-      f.keyTaken = true;
-      take(ITEM_BUTTON);
-      give(ITEM_KEY);
-      sayMany('Pip', [
+      w.setGoal('Take the music box up to the attic and play it.');
+    },
+  },
+  {
+    item: PEARL,
+    spots: ['pip', 'nest'],
+    ready: (p) => !p.winder,
+    run(w) {
+      w.progress.winder = true;
+      w.dropItem(PEARL);
+      w.giveItem(WINDER);
+      w.talkAll('Pip', [
         'SHINY! Oh, Pip loves it! A deal is a deal, little clockmaker!',
         'The brass key is yours. Play something pretty with it!',
       ]);
-      setObjective('Use the winding key on the music box.');
-      return true;
-    }
-    if (hotspotId === 'atticbox' && item === ITEM_MUSIC && f.keyUsed && !f.songReady) {
-      return useItemOn(item, 'musicbox');
-    }
-    if (hotspotId === 'atticbox' && (item === ITEM_GEAR || item === ITEM_KEY)) {
-      return useItemOn(item, 'musicbox');
-    }
-    const wrong = {
-      [ITEM_GEAR]: 'That gear belongs in the music box, nowhere else.',
-      [ITEM_BUTTON]: 'That is for Pip — magpies cannot resist shiny things.',
-      [ITEM_KEY]: 'The key only fits the music box.',
-      [ITEM_MUSIC]: 'The sheet music belongs with the music box.',
-      [ITEM_LANTERN]: 'The lantern is for the festival night, not for this.',
+      w.setGoal('Use the winding key on the music box.');
+    },
+  },
+];
+
+const WRONG_USE = {
+  [COG]: 'That gear belongs in the music box, nowhere else.',
+  [PEARL]: 'That is for Pip — magpies cannot resist shiny things.',
+  [WINDER]: 'The key only fits the music box.',
+  [SCORE]: 'The sheet music belongs with the music box.',
+  [LAMP]: 'The lantern is for the festival night, not for this.',
+};
+
+export class World {
+  constructor() {
+    this.setup();
+  }
+
+  setup() {
+    this.room = WORKSHOP;
+    this.heroX = 640;
+    this.heroGoal = null;
+    this.heroDir = 1;
+    this.moving = false;
+    this.pocket = [];
+    this.chosen = null;
+    this.progress = {
+      drawer: false,
+      cog: false,
+      score: false,
+      pearl: false,
+      metPip: false,
+      winder: false,
+      fitted: false,
+      wound: false,
+      ready: false,
+      lamp: false,
+      done: false,
     };
-    say('Nora', wrong[item] ?? 'That does not work here.');
-    return true;
+    this.lines = [];
+    this.lineAt = 0;
+    this.goal = OPENING_GOAL;
+    this.taps = 0;
+    this.beganAt = 0;
+    this.endedAt = 0;
+    this.queued = null;
   }
 
-  // ---- hotspots per scene ----
-
-  const HOTSPOTS = {
-    [SCENE_WORKSHOP]: [
-      { id: 'musicbox', label: 'Music box', x: 880, y: 300, w: 170, h: 150, walkX: 900, act: actMusicBox, use: useItemOn },
-      { id: 'drawer', label: 'Workbench drawer', x: 120, y: 380, w: 220, h: 110, walkX: 230, act: actDrawer },
-      { id: 'coat', label: 'Grandfather\'s coat', x: 60, y: 180, w: 90, h: 200, walkX: 130, act: actCoat },
-      { id: 'clocks', label: 'Wall of clocks', x: 420, y: 90, w: 280, h: 150, walkX: 560, act: actClocks },
-      { id: 'pip', label: 'Pip the magpie', x: 1080, y: 150, w: 130, h: 160, walkX: 1060, act: actPip, use: useItemOn },
-      { id: 'window', label: 'Window', x: 700, y: 100, w: 130, h: 170, walkX: 760, act: actWindow },
-      { id: 'stairs', label: 'Stairs to the attic', x: 1180, y: 330, w: 90, h: 230, walkX: 1180, act: actStairs },
-      { id: 'garden', label: 'Garden door', x: 330, y: 300, w: 90, h: 260, walkX: 375, act: () => { state.scene = SCENE_GARDEN; state.noraX = 180; state.noraTarget = null; state.walking = false; } },
-    ],
-    [SCENE_GARDEN]: [
-      { id: 'nest', label: 'Magpie\'s nest', x: 950, y: 60, w: 190, h: 140, walkX: 1000, act: actNest, use: useItemOn },
-      { id: 'fountain', label: 'Fountain', x: 480, y: 380, w: 200, h: 130, walkX: 580, act: actFountain },
-      { id: 'shed', label: 'Potting shed', x: 90, y: 260, w: 150, h: 200, walkX: 170, act: actShed },
-      { id: 'gate', label: 'Back to the workshop', x: 1180, y: 380, w: 90, h: 180, walkX: 1180, act: () => { state.scene = SCENE_WORKSHOP; state.noraX = 1060; state.noraTarget = null; state.walking = false; } },
-    ],
-    [SCENE_ATTIC]: [
-      { id: 'atticbox', label: 'Music box', x: 560, y: 300, w: 170, h: 150, walkX: 620, act: actAtticBox, use: useItemOn },
-      { id: 'atticwindow', label: 'Attic window', x: 880, y: 80, w: 220, h: 220, walkX: 950, act: actAtticWindow },
-      { id: 'lantern', label: 'Paper lantern', x: 1120, y: 300, w: 90, h: 110, walkX: 1130, act: actLantern },
-      { id: 'stairsdown', label: 'Stairs down', x: 90, y: 330, w: 90, h: 230, walkX: 130, act: () => { state.scene = SCENE_WORKSHOP; state.noraX = 1150; state.noraTarget = null; state.walking = false; } },
-    ],
-  };
-
-  function hotspots() {
-    return HOTSPOTS[state.scene];
+  talk(who, text) {
+    this.lines.push({ who, text });
   }
 
-  function hotspotAt(x, y) {
-    for (const h of hotspots()) {
-      if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) return h;
+  talkAll(who, texts) {
+    for (const text of texts) this.talk(who, text);
+  }
+
+  setGoal(text) {
+    this.goal = text;
+  }
+
+  hasItem(item) {
+    return this.pocket.includes(item);
+  }
+
+  giveItem(item) {
+    if (!this.hasItem(item)) this.pocket.push(item);
+  }
+
+  dropItem(item) {
+    const at = this.pocket.indexOf(item);
+    if (at !== -1) this.pocket.splice(at, 1);
+    if (this.chosen === item) this.chosen = null;
+  }
+
+  lineOpen() {
+    return this.lineAt < this.lines.length;
+  }
+
+  lineNow() {
+    return this.lineOpen() ? this.lines[this.lineAt] : null;
+  }
+
+  nextLine() {
+    if (this.lineOpen()) this.lineAt += 1;
+    if (!this.lineOpen()) {
+      this.lines = [];
+      this.lineAt = 0;
+    }
+  }
+
+  spotsHere() {
+    return SPOT_TABLE[this.room];
+  }
+
+  spotAt(x, y) {
+    for (const spot of this.spotsHere()) {
+      const r = spot.rect;
+      if (x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]) return spot;
     }
     return null;
   }
 
-  // ---- clicking ----
-
-  function clickAt(x, y) {
-    state.clicks += 1;
-    if (dialogueOpen()) {
-      advanceDialogue();
-      return { kind: 'dialogue' };
-    }
-    if (state.flags.won) return { kind: 'won' };
-    const hotspot = hotspotAt(x, y);
-    if (hotspot) {
-      const item = state.selected;
-      state.pendingAction = { hotspot, item };
-      state.noraTarget = hotspot.walkX;
-      state.walking = true;
-      return { kind: 'walk', to: hotspot.walkX };
-    }
-    // Clicking empty floor: just walk there.
-    state.pendingAction = null;
-    state.noraTarget = Math.max(40, Math.min(1240, x));
-    state.walking = true;
-    return { kind: 'walk', to: state.noraTarget };
+  moveTo(room, x) {
+    this.room = room;
+    this.heroX = x;
+    this.heroGoal = null;
+    this.moving = false;
   }
 
-  function arrive() {
-    const pending = state.pendingAction;
-    state.pendingAction = null;
+  onVisit(spot) {
+    if (spot.to) {
+      this.moveTo(spot.to, spot.atX);
+      if (spot.id === 'stairs' && !this.progress.ready) {
+        this.talk('Nora', 'The attic. Grandfather always played the music box here, by the window, so the whole town could hear it.');
+      }
+      return;
+    }
+    const visit = VISITS[spot.id];
+    if (visit) visit(this);
+  }
+
+  onUse(item, spotId) {
+    const target = spotId === 'atticbox' ? 'musicbox' : spotId;
+    for (const rule of USE_RULES) {
+      if (rule.item === item && rule.spots.includes(target) && rule.ready(this.progress)) {
+        rule.run(this);
+        return true;
+      }
+    }
+    this.talk('Nora', WRONG_USE[item] ?? 'That does not work here.');
+    return true;
+  }
+
+  tap(x, y) {
+    this.taps += 1;
+    if (this.lineOpen()) {
+      this.nextLine();
+      return { kind: 'talk' };
+    }
+    if (this.progress.done) return { kind: 'done' };
+    const spot = this.spotAt(x, y);
+    if (spot) {
+      this.queued = { spot, item: this.chosen };
+      this.heroGoal = spot.walk;
+      this.moving = true;
+      return { kind: 'walk', to: spot.walk };
+    }
+    // Tapping empty floor: just walk there.
+    this.queued = null;
+    this.heroGoal = Math.max(WALK_MIN, Math.min(WALK_MAX, x));
+    this.moving = true;
+    return { kind: 'walk', to: this.heroGoal };
+  }
+
+  arrive() {
+    const pending = this.queued;
+    this.queued = null;
     if (!pending) return;
-    const { hotspot, item } = pending;
-    if (item && hotspot.use) hotspot.use(item, hotspot.id);
-    else hotspot.act();
+    if (pending.item) this.onUse(pending.item, pending.spot.id);
+    else this.onVisit(pending.spot);
   }
 
-  function update(dt) {
-    if (!state.walking || state.noraTarget === null) return;
-    const dx = state.noraTarget - state.noraX;
-    const step = 260 * dt;
-    if (Math.abs(dx) <= step) {
-      state.noraX = state.noraTarget;
-      state.noraTarget = null;
-      state.walking = false;
-      arrive();
+  tick(dt) {
+    if (!this.moving || this.heroGoal === null) return;
+    const gap = this.heroGoal - this.heroX;
+    const step = WALK_SPEED * dt;
+    if (Math.abs(gap) <= step) {
+      this.heroX = this.heroGoal;
+      this.heroGoal = null;
+      this.moving = false;
+      this.arrive();
     } else {
-      state.noraX += Math.sign(dx) * step;
-      state.noraFacing = Math.sign(dx);
+      this.heroX += Math.sign(gap) * step;
+      this.heroDir = Math.sign(gap);
     }
   }
 
-  function start() {
-    state.startedAt = Date.now();
-    sayMany('Nora', [
+  begin() {
+    this.beganAt = Date.now();
+    this.talkAll('Nora', [
       'The Winter Festival begins tonight — and Grandfather\'s music box is still silent.',
       'Gear, key, and song. I can finish it. I have to.',
     ]);
   }
 
-  function reset() {
-    const fresh = createGame().state;
-    for (const key of Object.keys(state)) delete state[key];
-    Object.assign(state, fresh);
+  restart() {
+    this.setup();
   }
+}
 
-  return {
-    state, say, sayMany, has, give, take, dialogueOpen, currentLine, advanceDialogue,
-    hotspots, hotspotAt, clickAt, update, start, reset,
-  };
+export function createWorld() {
+  return new World();
 }

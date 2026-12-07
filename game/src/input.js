@@ -1,38 +1,50 @@
-// Mouse and keyboard input, translated into field coordinates. A click is a point in the
-// 1280x720 playfield; hover is tracked the same way so the renderer can label hotspots.
-export function createInput(canvas, toField) {
-  let mouse = { x: -1, y: -1 };
-  let clicked = null;
-  const keys = new Set();
+// Pointer and keyboard input, translated into playfield coordinates. A tap is a point in
+// the 1280 by 720 field; the hover position is tracked the same way so the painter can
+// label the hotspot under the mouse.
+//
+// One tap is kept at a time: reading it consumes it, so a single press never answers
+// twice. Keys are the same — pressing Space once advances one line of dialogue.
 
-  canvas.addEventListener('pointermove', (event) => {
-    mouse = toField(event.clientX, event.clientY);
-  });
-  canvas.addEventListener('pointerdown', (event) => {
-    clicked = toField(event.clientX, event.clientY);
-  });
-  window.addEventListener('keydown', (event) => {
-    if (event.repeat) return;
-    keys.add(event.code);
-    if (event.code === 'Space') event.preventDefault();
-  });
-  window.addEventListener('blur', () => {
-    mouse = { x: -1, y: -1 };
-  });
+export class Pointer {
+  constructor(canvas, toField) {
+    this.pos = { x: -1, y: -1 };
+    this.queuedTap = null;
+    this.down = new Set();
+    this.toField = toField;
 
-  return {
-    mouse() {
-      return mouse;
-    },
-    takeClick() {
-      const c = clicked;
-      clicked = null;
-      return c;
-    },
-    takeKey(code) {
-      if (!keys.has(code)) return false;
-      keys.delete(code);
-      return true;
-    },
-  };
+    canvas.addEventListener('pointermove', (event) => {
+      this.pos = toField(event.clientX, event.clientY);
+    });
+    canvas.addEventListener('pointerdown', (event) => {
+      this.queuedTap = toField(event.clientX, event.clientY);
+    });
+    window.addEventListener('keydown', (event) => {
+      if (event.repeat) return;
+      this.down.add(event.code);
+      if (event.code === 'Space') event.preventDefault();
+    });
+    window.addEventListener('blur', () => {
+      this.pos = { x: -1, y: -1 };
+    });
+  }
+
+  cursor() {
+    return this.pos;
+  }
+
+  nextTap() {
+    const tap = this.queuedTap;
+    this.queuedTap = null;
+    return tap;
+  }
+
+  pressed(code) {
+    if (!this.down.has(code)) return false;
+    this.down.delete(code);
+    return true;
+  }
+}
+
+export function createPointer(canvas, toField) {
+  return new Pointer(canvas, toField);
 }

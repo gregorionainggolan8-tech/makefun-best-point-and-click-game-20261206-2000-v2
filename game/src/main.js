@@ -1,184 +1,185 @@
 // Boot and the one loop: input is read every frame, Nora walks toward her target in fixed
-// steps, and the renderer paints what is there. The game moves between three screens:
-// title, play and win. A dialogue line, when open, eats the next click (or Space) first.
+// steps, and the painter shows what is there. The game moves between three screens:
+// title, play and win. A dialogue line, when open, eats the next tap (or Space) first.
 //
 // ?seed=N fixes the decorative sparkle. ?shot=start|workshop|garden|finale (with &seed=N)
 // stages that scene instead of running the loop, paints it twice and sets
 // window.__shotReady for a screenshot.
-import { BEST_KEY, FIELD } from './config.js';
-import { createRandom } from './random.js';
-import { createGame, ITEMS } from './state.js';
-import { createInput } from './input.js';
-import { createRenderer, SCREEN_PLAY, SCREEN_TITLE, SCREEN_WIN } from './render.js';
-import { createSound } from './sound.js';
-import { stageShot } from './shots.js';
+import { BEST_TAPS_KEY, STAGE_W, STAGE_H } from './config.js';
+import { seededRandom } from './random.js';
+import { createWorld, CATALOG } from './state.js';
+import { createPointer } from './input.js';
+import { makePainter, VIEW_PLAY, VIEW_TITLE, VIEW_WIN } from './render.js';
+import { makeChimes } from './sound.js';
+import { stageScene } from './shots.js';
 
-const MAX_FRAME = 0.25;
+const FRAME_CAP = 0.25;
+const DEFAULT_SEED = 20261206;
 
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
 const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : 20261206;
+const seed = Number.isInteger(seedParam) ? seedParam : DEFAULT_SEED;
 
 const canvas = document.getElementById('game');
 const status = document.getElementById('status');
-const game = createGame();
-const renderer = createRenderer(canvas, createRandom(seed));
-const sound = createSound();
+const world = createWorld();
+const painter = makePainter(canvas, seededRandom(seed));
+const chimes = makeChimes();
 
-function toField(clientX, clientY) {
+function toStage(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
   const ratio = window.devicePixelRatio || 1;
-  const scale = Math.min(canvas.width / FIELD.width, canvas.height / FIELD.height);
-  const ox = (canvas.width - FIELD.width * scale) / 2;
-  const oy = (canvas.height - FIELD.height * scale) / 2;
+  const scale = Math.min(canvas.width / STAGE_W, canvas.height / STAGE_H);
+  const ox = (canvas.width - STAGE_W * scale) / 2;
+  const oy = (canvas.height - STAGE_H * scale) / 2;
   return {
     x: (clientX * ratio - rect.left * ratio - ox) / scale,
     y: (clientY * ratio - rect.top * ratio - oy) / scale,
   };
 }
 
-function readBest() {
+function loadBest() {
   try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
+    return Number.parseInt(window.localStorage.getItem(BEST_TAPS_KEY) ?? '0', 10) || 0;
   } catch {
     return 0;
   }
 }
 
-function saveBest(value) {
+function storeBest(value) {
   try {
-    window.localStorage.setItem(BEST_KEY, String(value));
+    window.localStorage.setItem(BEST_TAPS_KEY, String(value));
   } catch {
     // Storage can be off (private windows): the best then lasts this visit only.
   }
 }
 
-function runShot(name) {
-  const staged = stageShot(name, game);
-  window.__clockmaker = { game, screen: () => staged.screen };
+function playShot(name) {
+  const staged = stageScene(name, world);
+  window.__clockmaker = { world, screen: () => staged.screen };
   let painted = 0;
-  function paint() {
-    renderer.draw(game, staged.screen, staged.hover);
+  function paintOnce() {
+    painter.paint(world, staged.screen, staged.hover);
     painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
+    if (painted < 2) requestAnimationFrame(paintOnce);
     else window.__shotReady = true;
   }
-  requestAnimationFrame(paint);
+  requestAnimationFrame(paintOnce);
 }
 
-function runGame() {
-  const input = createInput(canvas, toField);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
+function playGame() {
+  const pointer = createPointer(canvas, toStage);
+  let screen = VIEW_TITLE;
+  let best = loadBest();
   let last = performance.now();
 
-  function announce(message) {
+  function say(message) {
     status.textContent = message;
   }
 
-  function startGame() {
-    game.start();
-    screen = SCREEN_PLAY;
-    announce('Playing. Finish the music box before the festival.');
+  function begin() {
+    world.begin();
+    screen = VIEW_PLAY;
+    say('Playing. Finish the music box before the festival.');
   }
 
-  function inventoryHit(point) {
-    const inv = renderer.INVENTORY;
-    if (point.y < inv.y || point.y > inv.y + inv.h) return -1;
+  function slotAt(point) {
+    const strip = painter.pocket;
+    if (point.y < strip.y || point.y > strip.y + strip.h) return -1;
     for (let i = 0; i < 6; i += 1) {
-      const sx = inv.x + 150 + i * (inv.slot + inv.gap);
-      if (point.x >= sx && point.x <= sx + inv.slot) return i;
+      const sx = strip.x + 150 + i * (strip.slot + strip.gap);
+      if (point.x >= sx && point.x <= sx + strip.slot) return i;
     }
     return -1;
   }
 
-  function hintHit(point) {
-    const h = renderer.HINT;
+  function helpAt(point) {
+    const h = painter.help;
     return point.x >= h.x && point.x <= h.x + h.w && point.y >= h.y && point.y <= h.y + h.h;
   }
 
-  function handleClick(point) {
-    sound.unlock();
-    if (screen === SCREEN_TITLE) {
-      sound.click();
-      startGame();
+  function onTap(point) {
+    chimes.resume();
+    if (screen === VIEW_TITLE) {
+      chimes.tick();
+      begin();
       return;
     }
-    if (screen === SCREEN_WIN) return;
-    if (game.dialogueOpen()) {
-      game.advanceDialogue();
-      sound.click();
+    if (screen === VIEW_WIN) return;
+    if (world.lineOpen()) {
+      world.nextLine();
+      chimes.tick();
       return;
     }
-    if (hintHit(point)) {
-      game.say('Nora', game.state.objective);
+    if (helpAt(point)) {
+      world.talk('Nora', world.goal);
       return;
     }
-    const slot = inventoryHit(point);
+    const slot = slotAt(point);
     if (slot !== -1) {
-      const item = game.state.inventory[slot];
+      const item = world.pocket[slot];
       if (item) {
-        game.state.selected = game.state.selected === item ? null : item;
-        announce(`${ITEMS[item].name} selected. Click the world to use it.`);
-        sound.click();
+        world.chosen = world.chosen === item ? null : item;
+        say(`${CATALOG[item].label} selected. Click the world to use it.`);
+        chimes.tick();
       }
       return;
     }
-    const before = game.state.inventory.length;
-    const result = game.clickAt(point.x, point.y);
-    if (result.kind === 'walk') sound.click();
-    if (game.state.inventory.length > before) sound.pickup();
+    const before = world.pocket.length;
+    const result = world.tap(point.x, point.y);
+    if (result.kind === 'walk') chimes.tick();
+    if (world.pocket.length > before) chimes.chime();
   }
 
-  function frame(now) {
-    requestAnimationFrame(frame);
-    const dt = Math.min((now - last) / 1000, MAX_FRAME);
+  function tick(now) {
+    requestAnimationFrame(tick);
+    const dt = Math.min((now - last) / 1000, FRAME_CAP);
     last = now;
 
-    const click = input.takeClick();
-    if (click) handleClick(click);
-    if (input.takeKey('Space') || input.takeKey('Enter')) {
-      if (screen === SCREEN_TITLE) startGame();
-      else if (game.dialogueOpen()) game.advanceDialogue();
-      else if (screen === SCREEN_WIN) { /* R restarts; Space does nothing here. */ }
+    const tap = pointer.nextTap();
+    if (tap) onTap(tap);
+    if (pointer.pressed('Space') || pointer.pressed('Enter')) {
+      if (screen === VIEW_TITLE) begin();
+      else if (world.lineOpen()) world.nextLine();
+      else if (screen === VIEW_WIN) { /* R restarts; Space does nothing here. */ }
     }
-    if (input.takeKey('KeyR') && (screen === SCREEN_WIN || screen === SCREEN_PLAY)) {
+    if (pointer.pressed('KeyR') && (screen === VIEW_WIN || screen === VIEW_PLAY)) {
       const keepBest = best;
-      game.reset();
+      world.restart();
       best = keepBest;
-      screen = SCREEN_TITLE;
-      announce('The Clockmaker\'s Last Melody. Click to start.');
+      screen = VIEW_TITLE;
+      say('The Clockmaker\'s Last Melody. Click to start.');
     }
 
-    if (screen === SCREEN_PLAY) {
-      const wasWon = game.state.flags.won;
-      game.update(dt);
-      if (game.state.flags.won && !wasWon) {
-        screen = SCREEN_WIN;
-        sound.win();
-        if (best === 0 || game.state.clicks < best) {
-          best = game.state.clicks;
-          saveBest(best);
+    if (screen === VIEW_PLAY) {
+      const wasDone = world.progress.done;
+      world.tick(dt);
+      if (world.progress.done && !wasDone) {
+        screen = VIEW_WIN;
+        chimes.melody();
+        if (best === 0 || world.taps < best) {
+          best = world.taps;
+          storeBest(best);
         }
-        announce('The melody returns. You finished the music box.');
+        say('The melody returns. You finished the music box.');
       }
     }
 
-    const mouse = input.mouse();
+    const mouse = pointer.cursor();
     let hover = null;
-    if (screen === SCREEN_PLAY && !game.dialogueOpen()) {
-      const hotspot = game.hotspotAt(mouse.x, mouse.y);
-      hover = { x: mouse.x, y: mouse.y, hotspot, hint: hintHit(mouse) };
-      canvas.style.cursor = hotspot || hintHit(mouse) ? 'pointer' : 'default';
+    if (screen === VIEW_PLAY && !world.lineOpen()) {
+      const spot = world.spotAt(mouse.x, mouse.y);
+      hover = { x: mouse.x, y: mouse.y, spot, help: helpAt(mouse) };
+      canvas.style.cursor = spot || helpAt(mouse) ? 'pointer' : 'default';
     }
-    renderer.draw(game, screen, hover);
+    painter.paint(world, screen, hover);
   }
 
-  announce('The Clockmaker\'s Last Melody. Click to start.');
-  window.__clockmaker = { game, screen: () => screen };
-  requestAnimationFrame(frame);
+  say('The Clockmaker\'s Last Melody. Click to start.');
+  window.__clockmaker = { world, screen: () => screen };
+  requestAnimationFrame(tick);
 }
 
-if (shot) runShot(shot);
-else runGame();
+if (shot) playShot(shot);
+else playGame();
